@@ -13,7 +13,9 @@
     { code: 'OVA-DB-09', tema: 'Diseño lógico de bases de datos relacionales', act: ['Cómic Interactivo', 'Juego Drag & Drop', 'Video Teórico', 'Reto de Diseño', 'Quiz Interactivo'] },
     { code: 'OVA-DB-10', tema: 'Data warehousing y minería de datos', act: ['Cómic Interactivo', 'Lectura Interactiva', 'Lectura Guiada'] }
   ]
-  var KEY = 'lori-evaluacion-v1'
+  // Modo prueba (?prueba=1): recorrido completo sin enviar nada a Google, con su propio almacenamiento.
+  var PRUEBA = /[?&]prueba=1(&|$)/.test(location.search)
+  var KEY = PRUEBA ? 'lori-evaluacion-prueba-v1' : 'lori-evaluacion-v1'
   var $ = function (id) { return document.getElementById(id) }
 
   // ---------- Estado (localStorage, con respaldo en memoria) ----------
@@ -23,11 +25,31 @@
     if (saved && typeof saved === 'object') {
       state.evaluador = saved.evaluador || {}
       state.ovas = saved.ovas || {}
+      state.orden = saved.orden
     }
   } catch (e) { /* sin almacenamiento: el avance dura mientras la pestaña esté abierta */ }
   var storageOk = true
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch (e) { storageOk = false }
+  }
+
+  // Orden aleatorio por evaluador (se sortea una vez y se conserva) para repartir
+  // entre los OVA el efecto del cansancio y del aprendizaje durante la evaluación.
+  var codes = OVAS.map(function (o) { return o.code })
+  function ordenValido(o) {
+    return Array.isArray(o) && o.length === codes.length && codes.every(function (c) { return o.indexOf(c) >= 0 })
+  }
+  if (!ordenValido(state.orden)) {
+    var o = codes.slice()
+    for (var i = o.length - 1; i > 0; i--) {
+      var j = Math.floor(azar() * (i + 1)); var t = o[i]; o[i] = o[j]; o[j] = t
+    }
+    state.orden = o
+    save()
+  }
+  var ORDEN = state.orden.map(function (c) { return OVAS[codes.indexOf(c)] })
+  function azar() {
+    try { var a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296 } catch (e) { return Math.random() }
   }
   function ovaState(code) {
     if (!state.ovas[code]) { state.ovas[code] = { notas: {}, comentarios: {}, observaciones: '', enviado: null } }
@@ -78,13 +100,13 @@
   function renderGrid() {
     var grid = $('ova-grid')
     grid.innerHTML = ''
-    OVAS.forEach(function (o) {
+    ORDEN.forEach(function (o, idx) {
       var st = estado(o.code)
-      var label = st === 'ok' ? 'Enviado' : st === 'prog' ? 'En curso · ' + calificados(o.code) + '/9' : 'Pendiente'
+      var label = st === 'ok' ? '✓ Enviado' : st === 'prog' ? 'En curso · ' + calificados(o.code) + '/9' : 'Pendiente'
       var card = document.createElement('article')
       card.className = 'card'
       card.innerHTML =
-        '<h3>' + o.code + ' <span class="badge ' + st + '">' + label + '</span></h3>' +
+        '<h3><span class="pos" title="Orden en que le toca evaluarlo">' + (idx + 1) + '.</span> ' + o.code + ' <span class="badge ' + st + '">' + label + '</span></h3>' +
         '<p class="tema">' + esc(o.tema) + '</p>' +
         '<ul>' + o.act.map(function (a) { return '<li>' + esc(a) + '</li>' }).join('') + '</ul>' +
         '<div class="btns"><a class="btn" href="#/' + o.code + '">' + (st === 'ok' ? 'Ver o corregir' : st === 'prog' ? 'Continuar' : 'Evaluar') + '</a>' +
@@ -161,9 +183,9 @@
     if (!s.enviado) { box.hidden = true; return }
     box.hidden = false
     box.className = 'notice ok'
-    box.textContent = s.editando
-      ? 'Este OVA ya se envió (' + fmtFecha(s.enviado) + '). Si reenvía, se registrará una nueva respuesta que reemplaza a la anterior.'
-      : '✓ Evaluación enviada (' + fmtFecha(s.enviado) + '). Si cambia algo, podrá reenviarla como corrección.'
+    box.textContent = (PRUEBA ? '[Modo prueba: no se envió nada] ' : '') + (s.editando
+      ? 'Este OVA ya se envió (' + fmtFecha(s.enviado) + '). Si reenvía, se registrará una nueva respuesta marcada como «[Corrección]» que reemplaza a la anterior.'
+      : '✓ Evaluación enviada (' + fmtFecha(s.enviado) + '). Si cambia algo, podrá reenviarla como corrección.')
     renderFaltan()
   }
 
@@ -197,9 +219,10 @@
     rub.observaciones.value = s.observaciones || ''
     $('envio-estado').textContent = ''
     showEnviado(); renderFaltan()
-    var i = OVAS.indexOf(o)
-    setPager($('prev-ova'), OVAS[i - 1])
-    setPager($('next-ova'), OVAS[i + 1])
+    var i = ORDEN.indexOf(o)
+    setPager($('prev-ova'), ORDEN[i - 1])
+    setPager($('next-ova'), ORDEN[i + 1])
+    $('eval-pos').textContent = (i + 1) + ' de ' + ORDEN.length
     document.title = o.code + ' · Evaluación LORI'
   }
   function setPager(a, o) {
@@ -208,7 +231,7 @@
   }
 
   // ---------- Envío a Google Forms ----------
-  function buildParams(code) {
+  function buildParams(code, correccion) {
     var s = ovaState(code), e = state.evaluador, E = F.entries
     var p = new URLSearchParams()
     var d = new Date()
@@ -226,6 +249,8 @@
       if (c) p.append('entry.' + it.comentario, c)
     })
     var obs = (s.observaciones || '').trim()
+    // Un reenvío crea otra fila en la hoja: se marca para descartar la anterior al analizar.
+    if (correccion) obs = ('[Corrección] ' + obs).trim()
     if (obs) p.append('entry.' + E.observaciones, obs)
     p.append('fvv', '1')
     p.append('pageHistory', '0,1')
@@ -255,8 +280,12 @@
     var btn = $('enviar')
     btn.disabled = true
     status.textContent = 'Enviando…'
+    var params = buildParams(code, !!s.enviado)
     // Google Forms no permite leer la respuesta (CORS); un error de red sí se detecta.
-    fetch(F.action, { method: 'POST', mode: 'no-cors', body: buildParams(code) })
+    var envio = PRUEBA
+      ? new Promise(function (ok) { console.info('[modo prueba] no se envía:', params.toString()); setTimeout(ok, 400) })
+      : fetch(F.action, { method: 'POST', mode: 'no-cors', body: params })
+    envio
       .then(function () {
         s.enviado = new Date().toISOString()
         s.editando = false
@@ -279,9 +308,9 @@
       })
   })
   function siguientePendiente(code) {
-    var i = OVAS.map(function (o) { return o.code }).indexOf(code)
-    for (var k = 1; k <= OVAS.length; k++) {
-      var o = OVAS[(i + k) % OVAS.length]
+    var i = state.orden.indexOf(code)
+    for (var k = 1; k <= ORDEN.length; k++) {
+      var o = ORDEN[(i + k) % ORDEN.length]
       if (estado(o.code) !== 'ok') return o
     }
     return null
@@ -289,15 +318,15 @@
 
   // ---------- Copia de respaldo CSV ----------
   $('descargar').addEventListener('click', function () {
-    var head = ['Correo', 'Nombre', 'Grado', 'Experiencia', 'OVA', 'Enviado']
+    var head = ['Correo', 'Nombre', 'Grado', 'Experiencia', 'Orden', 'OVA', 'Enviado']
     F.lori.forEach(function (it) { head.push(it.formTitle, 'Comentarios ' + it.n) })
     head.push('Observaciones generales')
     var rows = [head]
-    OVAS.forEach(function (o) {
+    ORDEN.forEach(function (o, idx) {
       var s = state.ovas[o.code]
       if (!s) return
       var e = state.evaluador
-      var r = [e.email, e.nombre, e.grado, e.experiencia, o.code, s.enviado || 'no']
+      var r = [e.email, e.nombre, e.grado, e.experiencia, idx + 1, o.code, s.enviado || 'no']
       F.lori.forEach(function (it) { r.push(s.notas[it.n] || '', s.comentarios[it.n] || '') })
       r.push(s.observaciones || '')
       rows.push(r)
@@ -307,7 +336,7 @@
     }).join('\r\n')
     var a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-    a.download = 'evaluacion-lori.csv'
+    a.download = PRUEBA ? 'evaluacion-lori-PRUEBA.csv' : 'evaluacion-lori.csv'
     document.body.appendChild(a); a.click(); a.remove()
   })
   $('form-fallback').href = F.viewform
@@ -331,6 +360,15 @@
   function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&') }
   function fmtFecha(iso) {
     try { return new Date(iso).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' }) } catch (e) { return iso }
+  }
+
+  if (PRUEBA) {
+    var ban = $('modo-prueba')
+    ban.hidden = false
+    $('reiniciar-prueba').addEventListener('click', function () {
+      try { localStorage.removeItem(KEY) } catch (e) {}
+      location.hash = '#/'; location.reload()
+    })
   }
 
   renderGrid(); renderEvaluadorEstado(); route()

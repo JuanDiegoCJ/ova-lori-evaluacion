@@ -46,6 +46,7 @@ input:user-invalid,select:user-invalid{border-color:var(--err)}
 .card .tema{margin:0;font-size:.95rem}
 .card ul{margin:0;padding-left:18px;color:var(--mut);font-size:.88rem}
 .card .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:8px}
+.card .pos{color:var(--mut);font-weight:600}
 .badge{font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--mut)}
 .badge.prog{background:var(--warnbg);color:var(--warn)}
 .badge.ok{background:var(--okbg);color:var(--ok)}
@@ -84,6 +85,7 @@ details textarea{margin-top:6px}
 .sendbar{position:sticky;bottom:0;background:var(--card);display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 0 4px;border-top:1px solid var(--line);margin-top:12px}
 .notice{border-radius:10px;padding:10px 12px;margin:0 0 10px;font-size:.92rem}
 .notice.ok{background:var(--okbg);color:var(--ok)}
+.notice.warn{background:var(--warnbg);color:var(--warn);margin-bottom:16px}
 .notice.err{background:var(--errbg);color:var(--err)}
 .pager{display:flex;justify-content:space-between;margin-top:12px;font-size:.92rem}
 .pager a[aria-disabled="true"]{visibility:hidden}

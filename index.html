@@ -22,6 +22,10 @@
 </header>
 
 <main id="main">
+  <div id="modo-prueba" class="notice warn" role="note" hidden>
+    <strong>Modo prueba:</strong> puede recorrer todo, pero nada se envía al formulario. Sus datos de prueba se guardan aparte.
+    <button type="button" class="linkbtn" id="reiniciar-prueba">Reiniciar la prueba</button>
+  </div>
   <!-- Vista: inicio -->
   <section id="view-home" hidden>
     <h1>Evaluación de 10 Objetos Virtuales de Aprendizaje con LORI 1.5</h1>
@@ -39,7 +43,8 @@
     </form>
 
     <section class="panel">
-      <h2>2. OVA a evaluar</h2>
+      <h2>2. OVA a evaluar <span class="muted">(en este orden)</span></h2>
+      <p class="hint">El orden de los OVA se sorteó para usted y se mantiene aunque cierre la página. Le pedimos seguirlo, de arriba abajo.</p>
       <p class="hint">Evalúe el OVA, no la aplicación que lo generó, y hágalo de forma independiente. Puntuación: 1 = bajo, 5 = alto. Marque «N/A» si el ítem no es pertinente o no se siente calificado para juzgarlo.</p>
       <div id="ova-grid" class="grid"></div>
     </section>
@@ -58,7 +63,7 @@
       <div class="ova-pane">
         <div class="ova-bar">
           <a href="#/" class="back">← Todos los OVA</a>
-          <strong id="eval-code"></strong>
+<strong id="eval-code"></strong> <span id="eval-pos" class="badge"></span>
           <span id="eval-tema" class="muted"></span>
           <span class="spacer"></span>
           <a id="eval-newtab" target="_blank" rel="noopener">Abrir en pestaña nueva</a>
