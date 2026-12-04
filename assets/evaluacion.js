@@ -148,6 +148,15 @@
         s.enviado = r.enviado; s.mod = r.enviado
       }
     })
+    var perdidos = []
+    if (!PRUEBA) {
+      codes.forEach(function (code) {
+        var s = state.ovas[code]
+        if (s && s.enviado && !env[code] && Date.now() - Date.parse(s.enviado) > 120000) {
+          s.enviado = null; s.noLlego = true; s.mod = new Date().toISOString(); perdidos.push(code)
+        }
+      })
+    }
     Object.keys(bor.ovas || {}).forEach(function (code) {
       if (codes.indexOf(code) < 0) return
       var b = bor.ovas[code], s = ovaState(code)
@@ -158,6 +167,9 @@
     var n = OVAS.filter(function (o) { return estado(o.code) === 'ok' }).length
     var enCurso = OVAS.filter(function (o) { return estado(o.code) === 'prog' }).length
     syncMsg = (n || enCurso) ? 'Se recuperó su avance: ' + n + ' de 10 enviados' + (enCurso ? ' y ' + enCurso + ' en curso' : '') + '.' : ''
+    if (perdidos.length) syncMsg += perdidos.length === 1
+      ? ' Atención: ' + perdidos[0] + ' no llegó al formulario. Sus calificaciones siguen guardadas: ábralo y pulse «Enviar evaluación».'
+      : ' Atención: ' + perdidos.join(', ') + ' no llegaron al formulario. Sus calificaciones siguen guardadas: ábralos y pulse «Enviar evaluación».'
     save()
     if (current) openOva(current); else renderGrid()
     renderEvaluadorEstado()
@@ -189,7 +201,7 @@
     grid.innerHTML = ''
     ORDEN.forEach(function (o, idx) {
       var st = estado(o.code)
-      var label = st === 'ok' ? '✓ Enviado' : st === 'prog' ? 'En curso · ' + calificados(o.code) + '/9' : 'Pendiente'
+      var label = st === 'ok' ? '✓ Enviado' : (state.ovas[o.code] && state.ovas[o.code].noLlego) ? 'Reenviar · no llegó' : st === 'prog' ? 'En curso · ' + calificados(o.code) + '/9' : 'Pendiente'
       var card = document.createElement('article')
       card.className = 'card'
       card.innerHTML =
@@ -268,7 +280,11 @@
   function showEnviado() {
     var s = ovaState(current)
     var box = $('enviado-aviso')
-    if (!s.enviado) { box.hidden = true; return }
+    if (!s.enviado) {
+      box.hidden = !s.noLlego
+      if (s.noLlego) { box.className = 'notice warn'; box.textContent = 'Este OVA figuraba como enviado, pero no llegó al formulario. Sus calificaciones siguen aquí: revise y pulse «Enviar evaluación».' }
+      return
+    }
     box.hidden = false
     box.className = 'notice ok'
     box.textContent = (PRUEBA ? '[Modo prueba: no se envió nada] ' : '') + (s.editando
@@ -377,6 +393,8 @@
       .then(function () {
         s.enviado = new Date().toISOString()
         s.mod = s.enviado
+        s.noLlego = false
+        verificarEnvio(code, s.enviado, 1)
         s.editando = false
         save()
         status.textContent = ''
@@ -396,6 +414,28 @@
         status.textContent = 'No se pudo enviar (¿sin conexión?). Sus respuestas siguen guardadas; vuelva a intentarlo.'
       })
   })
+  function verificarEnvio(code, enviadoEn, intento) {
+    if (!SYNC || PRUEBA) return
+    setTimeout(function () {
+      var m = (state.evaluador.email || '').toLowerCase()
+      fetch(SYNC + '?email=' + encodeURIComponent(m))
+        .then(function (r) { return r.json() })
+        .then(function (d) {
+          var r = d && d.ok && d.enviados && d.enviados[code]
+          if (r && Date.parse(r.enviado) >= Date.parse(enviadoEn) - 120000) return
+          if (intento < 3) { verificarEnvio(code, enviadoEn, intento + 1); return }
+          var s = ovaState(code)
+          if (s.enviado !== enviadoEn) return
+          s.enviado = null; s.noLlego = true; s.mod = new Date().toISOString()
+          save(); renderGrid()
+          if (current === code) { showEnviado(); renderFaltan() }
+          syncMsg = 'Atención: ' + code + ' no llegó al formulario. Sus calificaciones siguen guardadas: ábralo y vuelva a pulsar «Enviar evaluación».'
+          renderEvaluadorEstado()
+          if (current === code) $('envio-estado').textContent = syncMsg
+        })
+        .catch(function () {})
+    }, intento === 1 ? 8000 : 15000)
+  }
   function siguientePendiente(code) {
     var i = state.orden.indexOf(code)
     for (var k = 1; k <= ORDEN.length; k++) {
