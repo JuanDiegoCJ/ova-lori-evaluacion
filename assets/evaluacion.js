@@ -31,6 +31,7 @@
   var storageOk = true
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)) } catch (e) { storageOk = false }
+    programarSubida()
   }
 
   // Orden aleatorio por evaluador (se sortea una vez y se conserva) para repartir
@@ -47,7 +48,9 @@
     state.orden = o
     save()
   }
-  var ORDEN = state.orden.map(function (c) { return OVAS[codes.indexOf(c)] })
+  var ORDEN
+  function setOrden() { ORDEN = state.orden.map(function (c) { return OVAS[codes.indexOf(c)] }) }
+  setOrden()
   function azar() {
     try { var a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296 } catch (e) { return Math.random() }
   }
@@ -78,6 +81,7 @@
     evForm[k].addEventListener('input', function () {
       state.evaluador[k] = evForm[k].value.trim()
       save(); renderEvaluadorEstado()
+      if (k === 'email') programarCarga()
     })
   })
   function evaluadorFaltante() {
@@ -93,7 +97,90 @@
     var falta = evaluadorFaltante()
     $('evaluador-estado').textContent = falta.length
       ? 'Falta completar: ' + falta.join(', ') + '.'
-      : '✓ Datos completos. Se guardan en este navegador.' + (storageOk ? '' : ' (Este navegador no permite guardar: no cierre la pestaña.)')
+      : '✓ Datos completos. ' + (SYNC
+        ? 'Su avance se guarda con su correo: puede continuar en otro navegador o computadora escribiendo el mismo correo.'
+        : 'Se guardan en este navegador.' + (storageOk ? '' : ' (Este navegador no permite guardar: no cierre la pestaña.)'))
+    if (syncMsg) $('evaluador-estado').textContent += ' ' + syncMsg
+  }
+
+  // ---------- Avance asociado al correo (servicio de Apps Script) ----------
+  var SYNC = window.LORI_SYNC_URL || ''
+  var syncMsg = ''
+  var tCarga = null, tSubida = null, ultimoCargado = null
+  function correoValido(m) { return !!m && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m) }
+  function programarCarga() {
+    clearTimeout(tCarga)
+    var m = (state.evaluador.email || '').toLowerCase()
+    if (!SYNC || !correoValido(m) || m === ultimoCargado) return
+    tCarga = setTimeout(function () { cargar(m) }, 900)
+  }
+  function cargar(m) {
+    ultimoCargado = m
+    syncMsg = 'Buscando su avance…'; renderEvaluadorEstado()
+    fetch(SYNC + '?email=' + encodeURIComponent(m) + (PRUEBA ? '&prueba=1' : ''))
+      .then(function (r) { return r.json() })
+      .then(function (d) {
+        if (!d || !d.ok || (state.evaluador.email || '').toLowerCase() !== m) return
+        aplicar(m, d.enviados || {}, d.borrador || {})
+      })
+      .catch(function () { syncMsg = '(No se pudo consultar su avance en línea; se usa el de este navegador.)'; renderEvaluadorEstado() })
+  }
+  function aplicar(m, env, bor) {
+    if (state.dueno && state.dueno !== m) {
+      // Otro evaluador en este navegador: se parte de su propio avance.
+      state.ovas = {}
+      state.evaluador = { email: state.evaluador.email }
+      ;['nombre', 'grado', 'experiencia'].forEach(function (k) { evForm[k].value = '' })
+    }
+    state.dueno = m
+    var perfil = env._perfil || bor.perfil || {}
+    ;['nombre', 'grado', 'experiencia'].forEach(function (k) {
+      if (perfil[k] != null && perfil[k] !== '' && !state.evaluador[k]) {
+        state.evaluador[k] = String(perfil[k]); evForm[k].value = state.evaluador[k]
+      }
+    })
+    if (ordenValido(bor.orden)) { state.orden = bor.orden; setOrden() }
+    Object.keys(env).forEach(function (code) {
+      if (code === '_perfil' || codes.indexOf(code) < 0) return
+      var r = env[code], s = ovaState(code)
+      if (!s.enviado || s.enviado < r.enviado) {
+        s.notas = r.notas || {}; s.comentarios = r.comentarios || {}; s.observaciones = r.observaciones || ''
+        s.enviado = r.enviado; s.mod = r.enviado
+      }
+    })
+    Object.keys(bor.ovas || {}).forEach(function (code) {
+      if (codes.indexOf(code) < 0) return
+      var b = bor.ovas[code], s = ovaState(code)
+      if ((b.mod || '') > (s.mod || '')) {
+        s.notas = b.notas || {}; s.comentarios = b.comentarios || {}; s.observaciones = b.observaciones || ''; s.mod = b.mod
+      }
+    })
+    var n = OVAS.filter(function (o) { return estado(o.code) === 'ok' }).length
+    var enCurso = OVAS.filter(function (o) { return estado(o.code) === 'prog' }).length
+    syncMsg = (n || enCurso) ? 'Se recuperó su avance: ' + n + ' de 10 enviados' + (enCurso ? ' y ' + enCurso + ' en curso' : '') + '.' : ''
+    save()
+    if (current) openOva(current); else renderGrid()
+    renderEvaluadorEstado()
+  }
+  function programarSubida() {
+    if (!SYNC) return
+    clearTimeout(tSubida)
+    tSubida = setTimeout(subir, 1500)
+  }
+  function subir() {
+    var m = (state.evaluador.email || '').toLowerCase()
+    if (!correoValido(m) || state.dueno !== m) return
+    var ovas = {}
+    Object.keys(state.ovas).forEach(function (code) {
+      var s = state.ovas[code]
+      if (s.mod && (!s.enviado || s.mod > s.enviado)) {
+        ovas[code] = { notas: s.notas, comentarios: s.comentarios, observaciones: s.observaciones, mod: s.mod }
+      }
+    })
+    var e = state.evaluador
+    var body = JSON.stringify({ email: m, prueba: PRUEBA, orden: state.orden, ovas: ovas,
+      perfil: { nombre: e.nombre || '', grado: e.grado || '', experiencia: e.experiencia || '' } })
+    fetch(SYNC, { method: 'POST', mode: 'no-cors', body: body }).catch(function () {})
   }
 
   // ---------- Inicio: tarjetas ----------
@@ -162,6 +249,7 @@
   })
   function touched() {
     var s = ovaState(current)
+    s.mod = new Date().toISOString()
     if (s.enviado && !s.editando) {
       s.editando = true
       showEnviado()
@@ -288,6 +376,7 @@
     envio
       .then(function () {
         s.enviado = new Date().toISOString()
+        s.mod = s.enviado
         s.editando = false
         save()
         status.textContent = ''
@@ -371,5 +460,8 @@
     })
   }
 
+  // Correo ya guardado en este navegador: se registra como dueño y se consulta su avance.
+  if (correoValido((state.evaluador.email || '').toLowerCase()) && !state.dueno) state.dueno = state.evaluador.email.toLowerCase()
   renderGrid(); renderEvaluadorEstado(); route()
+  programarCarga()
 })()
